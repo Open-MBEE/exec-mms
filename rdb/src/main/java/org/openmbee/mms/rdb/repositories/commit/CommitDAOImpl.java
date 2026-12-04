@@ -19,7 +19,9 @@ import org.openmbee.mms.data.domains.scoped.Commit;
 import org.openmbee.mms.rdb.repositories.BaseDAOImpl;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.PreparedStatementCreator;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
 
@@ -41,13 +43,18 @@ public class CommitDAOImpl extends BaseDAOImpl implements CommitDAO {
             public PreparedStatement createPreparedStatement(Connection connection)
                 throws SQLException {
                 PreparedStatement ps = connection.prepareStatement(sql, new String[]{"id"});
-                ps.setInt(1, commit.getCommitType().getId());
-                ps.setString(2, commit.getCreator());
-                ps.setString(3, commit.getCommitId());
-                ps.setString(4, commit.getBranchId());
-                ps.setTimestamp(5, Timestamp.from(commit.getTimestamp()));
-                ps.setString(6, commit.getComment());
-
+                try {
+                    ps.setInt(1, commit.getCommitType().getId());
+                    ps.setString(2, commit.getCreator());
+                    ps.setString(3, commit.getCommitId());
+                    ps.setString(4, commit.getBranchId());
+                    ps.setTimestamp(5, Timestamp.from(commit.getTimestamp()));
+                    ps.setString(6, commit.getComment());
+                } catch (SQLException | RuntimeException e) {
+                    // JdbcTemplate only closes a statement this method returns
+                    JdbcUtils.closeStatement(ps);
+                    throw e;
+                }
                 return ps;
             }
         }, keyHolder);
@@ -113,24 +120,19 @@ public class CommitDAOImpl extends BaseDAOImpl implements CommitDAO {
         final int timestampColNum = timestampCol;
         final int limitColNum = limitCol;
         Instant finalTimestamp = timestamp;
-        return getConn().query(new PreparedStatementCreator() {
-            public PreparedStatement createPreparedStatement(Connection connection)
-                throws SQLException {
-                PreparedStatement ps = connection
-                    .prepareStatement(query.toString());
-                ps.setString(1, refId);
-                if (commitColNum != 0) {
-                    ps.setLong(commitColNum, cid);
-                }
-                if (timestampColNum != 0) {
-                    ps.setTimestamp(timestampColNum, Timestamp.from(finalTimestamp));
-                }
-                if (limitColNum != 0) {
-                    ps.setInt(limitColNum, limit);
-                }
-                return ps;
+        PreparedStatementSetter setter = ps -> {
+            ps.setString(1, refId);
+            if (commitColNum != 0) {
+                ps.setLong(commitColNum, cid);
             }
-        }, new CommitRowMapper());
+            if (timestampColNum != 0) {
+                ps.setTimestamp(timestampColNum, Timestamp.from(finalTimestamp));
+            }
+            if (limitColNum != 0) {
+                ps.setInt(limitColNum, limit);
+            }
+        };
+        return getConn().query(query.toString(), setter, new CommitRowMapper());
     }
 
     public Optional<Commit> findLatestByRef(Branch ref) {
